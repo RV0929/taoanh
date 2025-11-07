@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Pixel Mosaic — Upload & Render</title>
+<style>
+  :root { --bg:#0b0d12; --fg:#e8ecf1; --muted:#94a3b8; --card:#131722; --accent:#60a5fa; }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);
+            font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+  .wrap{max-width:1100px;margin:0 auto;padding:22px}
+  h1{font-size:20px;margin:0 0 12px}
+  .panel{display:grid;gap:12px;background:var(--card);padding:14px 16px;border-radius:12px;
+         box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  label{color:var(--muted)}
+  input[type="number"], input[type="text"]{
+    background:#0f1420;border:1px solid #233044;color:var(--fg);
+    padding:8px 10px;border-radius:10px;min-width:90px
+  }
+  input[type="file"]{accent-color:var(--accent)}
+  button{
+    background:linear-gradient(180deg,#3b82f6,#2563eb);
+    color:#fff;border:none;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer
+  }
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .hint{color:var(--muted);font-size:12px}
+  .area{margin-top:16px;display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+  canvas{background:#fff;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:100%}
+  pre{background:#0f1420;border:1px solid #233044;border-radius:10px;padding:10px;min-height:120px;
+      color:var(--fg);white-space:pre-wrap}
+  .drop{border:2px dashed #334155;border-radius:12px;padding:18px}
+  .drop.drag{border-color:#60a5fa;background:#0f1625}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pixel Mosaic — Upload & Render</h1>
+
+  <div class="panel">
+    <div class="row">
+      <label><b>Chọn ảnh:</b></label>
+      <input id="file" type="file" accept="image/*">
+      <span class="hint">hoặc URL:</span>
+      <input id="url" type="text" placeholder="https://... (tuỳ chọn)">
+      <button id="loadBtn">Nạp ảnh</button>
+    </div>
+
+    <div class="row">
+      <label><b>Độ chi tiết (step px):</b></label>
+      <input id="step" type="number" min="1" max="20" value="2">
+      <label><b>Bề rộng xuất (px):</b></label>
+      <input id="width" type="number" min="200" max="2400" value="900">
+      <button id="renderBtn" disabled>Render</button>
+      <button id="dlBtn" disabled>Tải PNG</button>
+    </div>
+
+    <div class="row hint">
+      Gợi ý: step = 1 → giống ảnh nhất (nặng); 2–4 → cân bằng; ≥6 → nhẹ, họa tiết rõ.
+    </div>
+  </div>
+
+  <div class="area">
+    <div class="drop" id="drop">
+      Kéo & thả ảnh vào đây (hoặc dùng nút chọn ảnh).<br>
+      <span class="hint">Ảnh chỉ xử lý trong trình duyệt, không tải lên server.</span>
+    </div>
+    <div style="min-width:280px;flex:1">
+      <div class="hint">Trạng thái</div>
+      <pre id="log"></pre>
+    </div>
+    <canvas id="cv"></canvas>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = (...a)=>{ $('log').textContent = a.join(' ') + "\n" + $('log').textContent; }
+
+let imgBitmap = null;
+
+// ---- Load image (file or URL)
+async function loadImage() {
+  try {
+    const f = $('file').files[0];
+    const url = ($('url').value || '').trim();
+
+    if (f) {
+      imgBitmap = await createImageBitmap(f);
+      log("Đã nạp ảnh từ file:", f.name, `${imgBitmap.width}×${imgBitmap.height}`);
+    } else if (url) {
+      const res = await fetch(url, {mode:'cors'}).catch(()=>fetch(url,{mode:'no-cors'}));
+      if (!res || !res.ok) throw new Error("Không tải được URL: " + url);
+      const blob = await res.blob();
+      imgBitmap = await createImageBitmap(blob);
+      log("Đã nạp ảnh từ URL:", url, `${imgBitmap.width}×${imgBitmap.height}`);
+    } else {
+      log("Hãy chọn file hoặc nhập URL rồi bấm Nạp ảnh.");
+      return;
+    }
+    $('renderBtn').disabled = false;
+  } catch(e) {
+    log("Lỗi nạp ảnh:", e.message);
+    imgBitmap = null;
+    $('renderBtn').disabled = true;
+  }
+}
+
+// ---- Pixel mosaic render
+function render() {
+  if (!imgBitmap) { log("Chưa có ảnh để render."); return; }
+  const step = Math.max(1, parseInt($('step').value||2));
+  const outW = Math.max(200, parseInt($('width').value||900));
+
+  // scale to target width
+  const ratio = outW / imgBitmap.width;
+  const w = outW;
+  const h = Math.round(imgBitmap.height * ratio);
+
+  const cv = $('cv'); const ctx = cv.getContext('2d', {willReadFrequently:true});
+  cv.width = w; cv.height = h;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(imgBitmap, 0, 0, w, h);
+
+  const src = ctx.getImageData(0, 0, w, h);
+  ctx.clearRect(0,0,w,h);
+
+  const t0 = performance.now();
+  for (let y = 0; y < h; y += step) {
+    for (let x = 0; x < w; x += step) {
+      let r=0,g=0,b=0,c=0;
+      const yMax = Math.min(y+step, h), xMax = Math.min(x+step, w);
+      for (let yy=y; yy<yMax; yy++) {
+        for (let xx=x; xx<xMax; xx++) {
+          const i = 4*(yy*w+xx);
+          r += src.data[i]; g += src.data[i+1]; b += src.data[i+2]; c++;
+        }
+      }
+      r=(r/c)|0; g=(g/c)|0; b=(b/c)|0;
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(x, y, xMax-x, yMax-y);
+    }
+  }
+  const ms = (performance.now()-t0).toFixed(0);
+  log(`Render xong: ${w}×${h}px, step=${step}, ${ms} ms`);
+  $('dlBtn').disabled = false;
+}
+
+// ---- Download PNG
+function downloadPNG() {
+  const a = document.createElement('a');
+  a.href = $('cv').toDataURL('image/png');
+  a.download = 'pixel_mosaic.png';
+  a.click();
+}
+
+// ---- Drag & Drop support
+const box = $('drop');
+['dragenter','dragover'].forEach(ev=>box.addEventListener(ev, e=>{
+  e.preventDefault(); e.stopPropagation(); box.classList.add('drag');
+}));
+['dragleave','drop'].forEach(ev=>box.addEventListener(ev, e=>{
+  e.preventDefault(); e.stopPropagation(); box.classList.remove('drag');
+}));
+box.addEventListener('drop', async (e)=>{
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) { $('file').files = e.dataTransfer.files; await loadImage(); }
+});
+
+// ---- Wire up
+$('loadBtn').onclick = loadImage;
+$('renderBtn').onclick = render;
+$('dlBtn').onclick = downloadPNG;
+</script>
+</body>
+</html>
